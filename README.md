@@ -382,7 +382,7 @@ Please report any issues at: <https://github.com/larsyencken/alcove/issues>
 
 ## Changelog
 
-- `dev`
+- `0.6.2` (2026-12-21)
   - Snapshot data is checked against its checksum whenever it's fetched from S3, the local store or git. A damaged copy stops the run and is deleted, rather than being built from and, for S3, cached; a damaged file in `~/.cache/alcove` is downloaded again
   - `alcove run` rebuilds a table or artifact whose files no longer match the checksums recorded when it was built; previously it only checked that they existed. This means reading every built file on each run
   - Undoubled braces in a SQL step, such as `{'a': 1}`, give an error that names the step's template variables and says to double other braces, instead of a bare `KeyError`
