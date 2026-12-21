@@ -163,3 +163,6 @@ cython_debug/
 
 .DS_Store
 .aider*
+
+# generated from README.md by scripts/docs_changelog.py
+docs/changelog.md

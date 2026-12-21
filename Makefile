@@ -73,8 +73,10 @@ publish: build
 
 docs:
 	@echo "==> Serving docs locally"
+	@uv run python scripts/docs_changelog.py
 	@uv run zensical serve
 
 docs-build:
 	@echo "==> Building docs"
+	@uv run python scripts/docs_changelog.py
 	@uv run zensical build --clean
