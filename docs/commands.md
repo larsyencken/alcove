@@ -139,6 +139,15 @@ alcove run
 
 It downloads the snapshot files it needs before building anything, eight at a time; `--jobs` (`-j`) sets how many.
 
+Give it a regex to run only part of your alcove:
+
+```bash
+alcove run gpu/usage           # steps matching gpu/usage, and those built from them
+alcove run --force gpu/usage   # the same, even if they're up to date
+```
+
+Any inputs those steps need are fetched or built too, but only if they're out of date.
+
 ## Renaming a dataset
 
 To rename a snapshot, table or artifact, give its old and new names, with their scheme and without a version:

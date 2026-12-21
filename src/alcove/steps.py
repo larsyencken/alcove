@@ -1,5 +1,5 @@
 import re
-from typing import List
+from typing import Collection, Iterable, List, Mapping
 
 import graphlib
 
@@ -7,46 +7,49 @@ from alcove import artifacts, snapshots, tables
 from alcove.types import Dag, StepURI
 
 
-def prune_with_regex(dag: Dag, regex: str, descendents: bool = True) -> Dag:
-    "Reduce to regex."
-    step_to_upstream = dag
-    step_to_downstream = {}
+def matching_steps(dag: Dag, regex: str) -> set[StepURI]:
+    "The steps whose URI matches the regex, and every step built from them."
+    downstream: dict[StepURI, list[StepURI]] = {}
     for step, deps in dag.items():
         for dep in deps:
-            step_to_downstream.setdefault(dep, []).append(step)
+            downstream.setdefault(dep, []).append(step)
 
-    queue = []
-    for step in step_to_upstream:
-        if re.search(regex, str(step)):
-            queue.append(step)
+    matches = [step for step in dag if re.search(regex, str(step))]
+    return _reachable(matches, downstream)
 
-    include = set()
+
+def with_inputs(dag: Dag, steps: set[StepURI]) -> Dag:
+    """The part of the DAG needed to build these steps: them and everything
+    they are built from, but not the other steps built from the same inputs."""
+    return {step: dag[step] for step in _reachable(steps, dag)}
+
+
+def _reachable(
+    start: Iterable[StepURI], links: Mapping[StepURI, list[StepURI]]
+) -> set[StepURI]:
+    "The starting steps and every step reached by following links from them."
+    seen: set[StepURI] = set()
+    queue = list(start)
     while queue:
         step = queue.pop()
-        if step in include:
-            continue
-
-        include.add(step)
-
-        queue.extend(step_to_upstream.get(step, []))
-        if descendents:
-            queue.extend(step_to_downstream.get(step, []))
-
-    sub_dag = {step: dag[step] for step in include}
-    assert len(sub_dag) == len(include)
-    return sub_dag
+        if step not in seen:
+            seen.add(step)
+            queue.extend(links.get(step, []))
+    return seen
 
 
-def prune_completed(dag: Dag) -> Dag:
-    "Remove steps that do not need executing."
+def prune_completed(dag: Dag, force: Collection[StepURI] = ()) -> Dag:
+    "Remove steps that do not need executing, other than those in `force`."
     is_dirty = {}
 
     # walk the graph in topological order
     for step in graphlib.TopologicalSorter(dag).static_order():
         # a step needs re-running if any of its deps are dirty
         deps = dag[step]
-        is_dirty[step] = any(is_dirty[dep] for dep in deps) or not is_completed(
-            step, deps
+        is_dirty[step] = (
+            step in force
+            or any(is_dirty[dep] for dep in deps)
+            or not is_completed(step, deps)
         )
 
     include = {step for step, dirty in is_dirty.items() if dirty}

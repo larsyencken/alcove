@@ -161,12 +161,14 @@ def main():
         "path",
         type=str,
         nargs="?",
-        help="Optional regex to match against step names",
+        help="Only run steps matching this regex, the steps built from them, "
+        "and any of their inputs that are out of date",
     )
     run_parser.add_argument(
         "--force",
         action="store_true",
-        help="Force re-build of steps",
+        help="Rebuild steps even if they are up to date; with a regex, only the "
+        "steps that match and those built from them, not their inputs",
     )
     run_parser.add_argument(
         "--dry-run",
@@ -730,8 +732,11 @@ def plan_and_run(
     dag, _ = expand_wildcards(dag)
     expanded = dag
 
+    # what --force rebuilds: with a regex, not the inputs of the steps it asks for
+    wanted = set(dag)
     if regex:
-        dag = steps.prune_with_regex(dag, regex)
+        wanted = steps.matching_steps(dag, regex)
+        dag = steps.with_inputs(dag, wanted)
 
     # a day missing from the middle of a dataset would otherwise go
     # unnoticed; stop before anything on disk is touched
@@ -741,8 +746,7 @@ def plan_and_run(
     # dataset's glob, here and on every other clone
     tidy_orphans(alcove.steps, expanded, scope=dag if regex else None, dry_run=dry_run)
 
-    if not force:
-        dag = steps.prune_completed(dag)
+    dag = steps.prune_completed(dag, force=wanted if force else ())
 
     if not dag:
         print("Already up to date!")
