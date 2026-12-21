@@ -4,7 +4,10 @@ from typing import Collection, Iterable, List, Mapping
 import graphlib
 
 from alcove import artifacts, snapshots, tables
-from alcove.types import Dag, StepURI
+from alcove.types import Dag, Manifest, StepURI
+
+# the checksums of the `file://` files that steps declare, for those with any
+type Tracked = Mapping[StepURI, Manifest]
 
 
 def matching_steps(dag: Dag, regex: str) -> set[StepURI]:
@@ -38,7 +41,9 @@ def _reachable(
     return seen
 
 
-def prune_completed(dag: Dag, force: Collection[StepURI] = ()) -> Dag:
+def prune_completed(
+    dag: Dag, force: Collection[StepURI] = (), tracked: Tracked = {}
+) -> Dag:
     "Remove steps that do not need executing, other than those in `force`."
     is_dirty = {}
 
@@ -49,7 +54,7 @@ def prune_completed(dag: Dag, force: Collection[StepURI] = ()) -> Dag:
         is_dirty[step] = (
             step in force
             or any(is_dirty[dep] for dep in deps)
-            or not is_completed(step, deps)
+            or not is_completed(step, deps, tracked.get(step))
         )
 
     include = {step for step, dirty in is_dirty.items() if dirty}
@@ -57,21 +62,26 @@ def prune_completed(dag: Dag, force: Collection[StepURI] = ()) -> Dag:
     return sub_dag
 
 
-def is_completed(step: StepURI, deps: list[StepURI]) -> bool:
+def is_completed(
+    step: StepURI, deps: list[StepURI], tracked: Manifest | None = None
+) -> bool:
     if step.scheme == "snapshot":
         return snapshots.is_completed(step)
 
     elif step.scheme == "table":
-        return tables.is_completed(step, deps)
+        return tables.is_completed(step, deps, tracked)
 
     elif step.scheme == "artifact":
-        return artifacts.is_completed(step, deps)
+        return artifacts.is_completed(step, deps, tracked)
 
     raise ValueError(f"Unknown scheme {step.scheme}")
 
 
 def execute_dag(
-    dag: Dag, dry_run: bool = False, jobs: int = snapshots.DEFAULT_FETCH_JOBS
+    dag: Dag,
+    dry_run: bool = False,
+    jobs: int = snapshots.DEFAULT_FETCH_JOBS,
+    tracked: Tracked = {},
 ) -> None:
     "Execute the DAG, downloading up to `jobs` snapshot files at once."
     to_execute = in_topological_order(dag)
@@ -94,19 +104,21 @@ def execute_dag(
     for step in to_execute:
         if step.scheme != "snapshot":
             print(step)
-            execute_step(step, dag[step])
+            execute_step(step, dag[step], tracked.get(step))
 
 
-def execute_step(step: StepURI, dependencies: List[StepURI]) -> None:
+def execute_step(
+    step: StepURI, dependencies: List[StepURI], tracked: Manifest | None = None
+) -> None:
     "Execute a single step."
     if step.scheme == "snapshot":
         return snapshots.Snapshot.load(step.path).fetch()
 
     elif step.scheme == "table":
-        return tables.build_table(step, dependencies)
+        return tables.build_table(step, dependencies, tracked)
 
     elif step.scheme == "artifact":
-        return artifacts.build_artifact(step, dependencies)
+        return artifacts.build_artifact(step, dependencies, tracked)
 
     else:
         raise ValueError(f"Unknown scheme {step.scheme}")

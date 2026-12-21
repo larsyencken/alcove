@@ -17,6 +17,11 @@
           "pattern": "^artifact://([a-z0-9_*]+/)*[a-z0-9_*-]+$"
         }
       ]
+    },
+    "file": {
+      "type": "string",
+      "description": "A file or folder of the project, relative to this file, whose changes rebuild the step.",
+      "pattern": "^file://."
     }
   },
   "properties": {
@@ -64,14 +69,16 @@
           "type": "array",
           "minItems": 0,
           "items": {
-            "$ref": "#/definitions/dependency"
+            "if": { "$ref": "#/definitions/file" },
+            "else": { "$ref": "#/definitions/dependency" }
           }
         },
         "^artifact://([a-z0-9_*]+/)*[a-z0-9_*-]+$": {
           "type": "array",
           "minItems": 0,
           "items": {
-            "$ref": "#/definitions/dependency"
+            "if": { "$ref": "#/definitions/file" },
+            "else": { "$ref": "#/definitions/dependency" }
           }
         }
       }

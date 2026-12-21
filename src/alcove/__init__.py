@@ -53,6 +53,7 @@ from alcove.storage import (
 )
 from alcove.table_metadata import table_config_problems
 from alcove.templates import LANGUAGES, Language, check_no_script, write_template
+from alcove.tracked import checksum_tracked, tracked_files
 from alcove.types import StepURI
 from alcove.utils import DATA_IGNORES, checksum_manifest, console, print_op
 
@@ -324,7 +325,10 @@ def main():
         except (StorageError, ValueError) as e:
             parser.exit(1, f"alcove: error: {e}\n")
 
-    alcove = Alcove()
+    try:
+        alcove = Alcove()
+    except StepDefinitionError as e:
+        parser.exit(1, f"alcove: error: {e}\n")
 
     if args.command == "snapshot":
         snapshot_to_alcove(
@@ -398,10 +402,16 @@ def main():
         return duckdb_shell(alcove, names=args.names)
 
     elif args.command == "new-table":
-        return new_table(alcove, args.table_path, args.dependencies, args.lang)
+        try:
+            return new_table(alcove, args.table_path, args.dependencies, args.lang)
+        except StepDefinitionError as e:
+            parser.exit(1, f"alcove: error: {e}\n")
 
     elif args.command == "new-artifact":
-        return alcove.new_artifact(args.artifact_path, args.dependencies)
+        try:
+            return alcove.new_artifact(args.artifact_path, args.dependencies)
+        except StepDefinitionError as e:
+            parser.exit(1, f"alcove: error: {e}\n")
 
     elif args.command == "rename":
         try:
@@ -746,13 +756,17 @@ def plan_and_run(
     # dataset's glob, here and on every other clone
     tidy_orphans(alcove.steps, expanded, scope=dag if regex else None, dry_run=dry_run)
 
-    dag = steps.prune_completed(dag, force=wanted if force else ())
+    # read once, before anything is built, so that a file edited during the run
+    # is recorded as it was, and the step is built again next time
+    tracked = checksum_tracked({s: f for s in dag if (f := alcove.files_of(s))})
+
+    dag = steps.prune_completed(dag, force=wanted if force else (), tracked=tracked)
 
     if not dag:
         print("Already up to date!")
         return
 
-    steps.execute_dag(dag, dry_run=dry_run, jobs=jobs)
+    steps.execute_dag(dag, dry_run=dry_run, jobs=jobs, tracked=tracked)
 
 
 def positive_int(value: str) -> int:
@@ -814,6 +828,7 @@ def audit_alcove(alcove: Alcove, fix: bool = False) -> None:
     Checks for:
     - Manifest checksum correctness
     - Table metadata configs that are invalid, e.g. with a misspelt key
+    - `file://` dependencies that are missing, or that git ignores
     - .gitignore includes .data-files reference
     - Data files are properly tracked in .data-files instead of .gitignore
 
@@ -843,7 +858,13 @@ def audit_alcove(alcove: Alcove, fix: bool = False) -> None:
     audit_gitignore_setup(fix)
 
     # last, so that these don't hide any other problem
-    if problems := table_config_problems():
+    problems = table_config_problems()
+    for uri in sorted({uri for uris in alcove.files.values() for uri in uris}):
+        try:
+            tracked_files(uri)
+        except (StepDefinitionError, FileNotFoundError, ValueError) as e:
+            problems.append(str(e))
+    if problems:
         raise ValidationError("\n".join(problems))
 
 
@@ -1124,9 +1145,8 @@ def new_table(
     # dependencies, and a failure there should leave no script behind
     alcove.new_table(table_path, dependencies)
 
-    deps = [StepURI.parse(dep) for dep in dependencies]
     try:
-        script = write_template(alcove, uri, deps, lang)
+        script = write_template(alcove, uri, alcove.steps[uri], lang)
     except Exception:
         del alcove.steps[uri]
         alcove.save()

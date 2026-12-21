@@ -7,10 +7,15 @@ import jsonschema
 from alcove.partitions import discover_partitions
 from alcove.schemas import ALCOVE_SCHEMA, check_step_uri
 from alcove.storage import StorageConfig
+from alcove.tracked import FILE_SCHEME, tracked_files, tracked_path
 from alcove.types import Dag, StepURI
 from alcove.utils import load_yaml, save_yaml
 
 DEFAULT_ALCOVE_PATH = Path("alcove.yaml")
+
+
+def is_file(dependency: str) -> bool:
+    return dependency.startswith(FILE_SCHEME)
 
 
 @dataclass
@@ -21,6 +26,9 @@ class Alcove:
     # partitions of wildcard snapshot datasets, found on disk rather than
     # declared in alcove.yaml; never written back to it
     discovered: set[StepURI] = field(default_factory=set)
+    # the `file://` dependencies of each step that has any, kept apart from
+    # `steps` because they are not steps
+    files: dict[StepURI, list[str]] = field(default_factory=dict)
     storage: StorageConfig = field(default_factory=StorageConfig)
     # keys of alcove.yaml besides the steps, kept as they are when saving
     settings: dict = field(default_factory=dict)
@@ -41,9 +49,17 @@ class Alcove:
         self.storage = StorageConfig.parse(config.get("storage"))
         self.settings = {k: v for k, v in config.items() if k != "steps"}
         self.steps = {
-            StepURI.parse(s): [StepURI.parse(d) for d in deps]
+            StepURI.parse(s): [StepURI.parse(d) for d in deps if not is_file(d)]
             for s, deps in config["steps"].items()
         }
+        self.files = {
+            StepURI.parse(s): files
+            for s, deps in config["steps"].items()
+            if (files := [d for d in deps if is_file(d)])
+        }
+        for uris in self.files.values():
+            for uri in uris:
+                tracked_path(uri)
 
         # a snapshot declared as `snapshot://foo/*` is date-partitioned: its
         # partitions are discovered from their metadata files on disk
@@ -84,7 +100,7 @@ class Alcove:
         if "storage" in self.settings or self.storage != StorageConfig():
             config["storage"] = self.storage.to_yaml()
         config["steps"] = {
-            str(k): [str(v) for v in vs]
+            str(k): [*map(str, vs), *self.files.get(k, [])]
             for k, vs in sorted(self.steps.items())
             if k not in self.discovered
         }
@@ -99,10 +115,16 @@ class Alcove:
         if uri in self.steps:
             raise ValueError(f"{scheme.capitalize()} already exists in alcove: {uri}")
 
-        for name in [str(uri), *dependencies]:
+        step_deps = [d for d in dependencies if not is_file(d)]
+        file_deps = [d for d in dependencies if is_file(d)]
+        for name in [str(uri), *step_deps]:
             check_step_uri(name)
+        for name in file_deps:
+            tracked_files(name)
 
-        self.steps[uri] = [StepURI.parse(dep) for dep in dependencies]
+        self.steps[uri] = [StepURI.parse(dep) for dep in step_deps]
+        if file_deps:
+            self.files[uri] = file_deps
         self.save()
 
     def new_table(self, table_path: str, dependencies: list[str]) -> None:
@@ -110,6 +132,17 @@ class Alcove:
 
     def new_artifact(self, artifact_path: str, dependencies: list[str]) -> None:
         self.new_step("artifact", artifact_path, dependencies)
+
+    def files_of(self, step: StepURI) -> list[str]:
+        "The `file://` dependencies of a step, or of the wildcard it came from."
+        return [
+            *self.files.get(step, []),
+            *(
+                self.files.get(step.with_version("*"), [])
+                if not step.is_wildcard
+                else []
+            ),
+        ]
 
     def is_partitioned(self, step: StepURI) -> bool:
         "Is this a version of a dataset declared as partitioned (`foo/*`)?"

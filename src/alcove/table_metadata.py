@@ -191,7 +191,12 @@ class TableMetadata:
 
         return ValidationResult(not errors, errors)
 
-    def generate(self, output_path: Path, dependencies: List[StepURI]) -> dict:
+    def generate(
+        self,
+        output_path: Path,
+        dependencies: List[StepURI],
+        tracked: Manifest | None = None,
+    ) -> dict:
         """Generate the final metadata for the table."""
         # Start with inherited metadata
         metadata = self.inherited.copy()
@@ -213,7 +218,10 @@ class TableMetadata:
                 "uri": str(self.uri),
                 "version": 1,
                 "checksum": checksum_file(output_path),
-                "input_manifest": self._generate_input_manifest(dependencies),
+                "input_manifest": {
+                    **(tracked or {}),
+                    **self._generate_input_manifest(dependencies),
+                },
             }
         )
 
@@ -245,6 +253,7 @@ def process_table_metadata(
     dependencies: List[StepURI],
     output_path: Path,
     runtime_info: Dict[str, Any],
+    tracked: Manifest | None = None,
 ) -> None:
     """Main function to handle table metadata processing."""
     metadata = TableMetadata(uri)
@@ -276,7 +285,7 @@ def process_table_metadata(
             )
 
     # Generate and save final metadata
-    final_metadata = metadata.generate(output_path, dependencies)
+    final_metadata = metadata.generate(output_path, dependencies, tracked)
     save_yaml(final_metadata, _metadata_path(uri))
 
 

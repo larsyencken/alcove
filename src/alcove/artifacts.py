@@ -49,7 +49,9 @@ def artifact_path(uri: StepURI) -> Path:
     return ARTIFACT_DIR / uri.path
 
 
-def is_completed(uri: StepURI, deps: list[StepURI]) -> bool:
+def is_completed(
+    uri: StepURI, deps: list[StepURI], tracked: Manifest | None = None
+) -> bool:
     "An artifact is up to date when its output exists and no input has changed."
     assert uri.scheme == "artifact"
 
@@ -61,7 +63,7 @@ def is_completed(uri: StepURI, deps: list[StepURI]) -> bool:
     metadata = load_yaml(metadata_path)
 
     # every input it was built from must be unchanged
-    if not _inputs_unchanged(uri, metadata["input_manifest"], deps):
+    if not _inputs_unchanged(uri, metadata["input_manifest"], deps, tracked):
         return False
 
     # and every file it produced must still be there, as it was built
@@ -72,7 +74,9 @@ def is_completed(uri: StepURI, deps: list[StepURI]) -> bool:
     )
 
 
-def build_artifact(uri: StepURI, dependencies: list[StepURI]) -> None:
+def build_artifact(
+    uri: StepURI, dependencies: list[StepURI], tracked: Manifest | None = None
+) -> None:
     """Build into a scratch directory, then swap it in.
 
     The previous build stays in place until the new one has succeeded and been
@@ -107,7 +111,7 @@ def build_artifact(uri: StepURI, dependencies: list[StepURI]) -> None:
         "version": 1,
         "checksum": checksum_manifest(manifest),
         "manifest": manifest,
-        "input_manifest": _generate_input_manifest(uri, dependencies),
+        "input_manifest": _generate_input_manifest(uri, dependencies, tracked),
         "execution": runtime_info,
     }
     jsonschema.validate(metadata, ARTIFACT_SCHEMA)
