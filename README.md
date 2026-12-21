@@ -306,7 +306,7 @@ def main [...args: path] {
 
 Plain nushell can read CSV and JSON snapshots, but it can neither read nor write Parquet. So a step that depends on a table, and every table step's output, goes through the [polars plugin](https://www.nushell.sh/book/dataframes.html), as in the example, or the `duckdb` CLI. Several versions of one dependency, such as a wildcard's partitions, arrive as a single glob pattern like `data/tables/foo/*.parquet`. `polars open --eager` can't read a pattern. Open it lazily and collect it (`polars open $dep | polars collect`), or expand it with `glob $dep`. Plain `open` on a pattern returns nothing rather than failing. Nushell reads neither `config.nu` nor `env.nu` when it runs a script, so commands defined only in your shell config aren't available to a step; plugins registered with `plugin add` are. As with Python packages, the version of nushell and its plugins isn't part of a step's checksum, so upgrading them doesn't rebuild anything.
 
-A `<path>.py` or `<path>.sql` script takes precedence over a `<path>.nu` beside it. Step folders need a `__main__.py` entrypoint, so a nushell step is always a single file: a module it loads with `use ./helpers.nu` isn't part of its checksum, and editing that module doesn't rebuild the step.
+A `<path>.py` or `<path>.sql` script takes precedence over a `<path>.nu` beside it. Step folders need a `__main__.py` entrypoint, so a nushell step is always a single file: a module it loads with `use ./helpers.nu` isn't part of its checksum, and editing that module doesn't rebuild the step unless you [declare it](docs/commands.md#sharing-code-between-steps).
 
 ### Executing SQL step definitions
 
@@ -392,6 +392,7 @@ Please report any issues at: <https://github.com/larsyencken/alcove/issues>
 ## Changelog
 
 - `dev`
+  - A table or artifact can depend on files and folders of the project, declared as `file://<path>`. It rebuilds when they change, and is otherwise run as before: they aren't passed to its script. A folder means the files in it that git doesn't ignore (see [Sharing code between steps](docs/commands.md#sharing-code-between-steps))
   - `alcove run <regex>` runs the matching steps, the steps built from them, and any of their inputs that are out of date; previously it also ran every other step connected to those, such as unrelated tables built from the same snapshot
   - `alcove run --force <regex>` rebuilds only the matching steps and the steps built from them; previously it rebuilt all of their inputs too
   - A table's `.meta.yaml` config is rejected if it has a key alcove doesn't know, such as `overrides:` for `override:`, with a suggestion of the key you meant; previously the key was silently ignored. A table with such a config fails the next time it's built

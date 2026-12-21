@@ -26,7 +26,9 @@ from alcove.types import Manifest, StepURI
 from alcove.utils import checksum_file, load_yaml, print_op
 
 
-def is_completed(uri: StepURI, deps: list[StepURI]) -> bool:
+def is_completed(
+    uri: StepURI, deps: list[StepURI], tracked: Manifest | None = None
+) -> bool:
     """Check if a table is up to date."""
     assert uri.scheme == "table"
 
@@ -48,7 +50,7 @@ def is_completed(uri: StepURI, deps: list[StepURI]) -> bool:
         if checksum_file(config_path) != input_manifest[str(config_path)]:
             return False
 
-    if not _inputs_unchanged(uri, input_manifest, deps):
+    if not _inputs_unchanged(uri, input_manifest, deps, tracked, config_path):
         return False
 
     # last, since it reads the whole table: it's still the one that was built
@@ -56,12 +58,16 @@ def is_completed(uri: StepURI, deps: list[StepURI]) -> bool:
 
 
 def _inputs_unchanged(
-    uri: StepURI, input_manifest: Manifest, deps: list[StepURI]
+    uri: StepURI,
+    input_manifest: Manifest,
+    deps: list[StepURI],
+    tracked: Manifest | None = None,
+    config_path: Path | None = None,
 ) -> bool:
     """Every recorded input still has the same checksum, the step's script
     has not grown any files since (a step folder may gain a template or module
     that the recorded manifest never saw), and the step still depends on
-    exactly the versions it was built from.
+    exactly the versions and `file://` files it was built from.
 
     The last check catches a `latest` dependency that now resolves to a newer
     version, and a partition added to or removed from a wildcard dependency:
@@ -77,14 +83,15 @@ def _inputs_unchanged(
         if not Path(path).exists() or checksum != checksum_file(path):
             return False
 
-    for path in script_manifest(uri):
-        if path not in input_manifest:
-            return False
+    expected = {*script_manifest(uri), *(tracked or {})}
+    if config_path is not None and config_path.exists():
+        expected.add(str(config_path))
+    return expected == input_manifest.keys() - built_from
 
-    return True
 
-
-def build_table(uri: StepURI, dependencies: list[StepURI]) -> None:
+def build_table(
+    uri: StepURI, dependencies: list[StepURI], tracked: Manifest | None = None
+) -> None:
     """Build a table and handle its metadata."""
     assert uri.scheme == "table"
 
@@ -93,7 +100,7 @@ def build_table(uri: StepURI, dependencies: list[StepURI]) -> None:
 
     dest_path = _prepare_output_path(uri)
     runtime_info = _execute_table_build(uri, dependencies, dest_path)
-    _handle_metadata(uri, dependencies, dest_path, runtime_info)
+    _handle_metadata(uri, dependencies, dest_path, runtime_info, tracked)
 
 
 def _prepare_output_path(uri: StepURI) -> Path:
@@ -154,11 +161,15 @@ def timed_run(fn: Callable[[], object]) -> dict[str, Any]:
 
 
 def _handle_metadata(
-    uri: StepURI, dependencies: list[StepURI], dest_path: Path, runtime_info: dict
+    uri: StepURI,
+    dependencies: list[StepURI],
+    dest_path: Path,
+    runtime_info: dict,
+    tracked: Manifest | None = None,
 ) -> None:
     """Process and validate the table metadata."""
     try:
-        process_table_metadata(uri, dependencies, dest_path, runtime_info)
+        process_table_metadata(uri, dependencies, dest_path, runtime_info, tracked)
     except ValidationError:
         dest_path.unlink()
         raise
@@ -412,8 +423,11 @@ def _simplify_dependency_names(deps: list[Path]) -> dict[str, Path]:
     return mapping
 
 
-def _generate_input_manifest(uri: StepURI, dependencies: list[StepURI]) -> Manifest:
-    manifest = {}
+def _generate_input_manifest(
+    uri: StepURI, dependencies: list[StepURI], tracked: Manifest | None = None
+) -> Manifest:
+    # the files declared as `file://`
+    manifest = dict(tracked or {})
 
     # add the script (or step folder) we used to generate the table
     manifest.update(script_manifest(uri))

@@ -99,6 +99,41 @@ A single `<path>.py`, `<path>.sql` or `<path>.nu` file takes precedence over a f
 
 What counts as part of the folder: every regular file, following symlinked directories, so a template shared between steps through a symlink is still an input. Dangling symlinks are an error. Ignored: `__pycache__`, anything starting with a dot (editor swap files, `.ruff_cache`, `.DS_Store`), and editor backups ending in `~` or wrapped in `#`. Step scripts run with bytecode caching disabled and redirected, so a `__pycache__` left inside the folder by running the script by hand is neither read nor written.
 
+## Sharing code between steps
+
+Alcove rebuilds a step when its own script or step folder changes. If it also uses other files of the project, such as a Python package that several steps import, declare them with `file://` and a path relative to `alcove.yaml`:
+
+```yaml
+steps:
+  table://trends/latest:
+  - table://scores/latest       # passed to the script
+  - file://src/curves           # only tracked: a change rebuilds the step
+  - file://src/lookups/labs.csv
+```
+
+`file://` only tracks. The files are not passed to the script, which runs from the folder holding `alcove.yaml` and can open them by the same path, in any language.
+
+- A folder means every file in it that git doesn't ignore, including ones you haven't committed yet. Outside a git repo, it means the files that would count in a [step folder](#steps-as-folders).
+- The path must stay inside the project: absolute paths, `..` and symlinks that lead outside are errors. So is anything in `data/`; depend on the snapshot, table or artifact instead.
+- A file that is missing, or that git ignores, is an error. `alcove audit` checks them all.
+
+Alcove doesn't notice code that you import but don't declare. That includes a helper module beside a single-file step: declare it, or make the step [a folder](#steps-as-folders).
+
+### Importing it from Python
+
+Use normal Python packaging, so that shared code imports the same way in steps, tests and notebooks. With uv, make the project itself a package in `pyproject.toml`:
+
+```toml
+[build-system]
+requires = ["uv_build"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "curves"  # any one package in src/
+```
+
+After `uv sync`, everything in `src/` can be imported (`import curves`), and edits take effect straight away. Alcove must be one of the project's dependencies and run with `uv run alcove`, so that steps use the project's environment.
+
 ## Nushell steps
 
 A table or artifact step can be a nushell script, `<path>.nu`, which alcove runs with the `nu` on your `PATH`. Its arguments are the same as a Python step's: the path of each dependency, then the output path. Take them as one rest parameter and split off the last. Nushell doesn't stop you declaring a positional parameter after a rest parameter, but `def main [...deps: path, dest: path]` silently puts the first argument in `$dest`.
@@ -119,7 +154,7 @@ def main [...args: path] {
 
 Plain nushell can read CSV and JSON snapshots, but it can neither read nor write Parquet. So a step that depends on a table, and every table step's output, goes through the [polars plugin](https://www.nushell.sh/book/dataframes.html), as in the example, or the `duckdb` CLI. Several versions of one dependency, such as a wildcard's partitions, arrive as a single glob pattern like `data/tables/foo/*.parquet`. `polars open --eager` can't read a pattern. Open it lazily and collect it (`polars open $dep | polars collect`), or expand it with `glob $dep`. Plain `open` on a pattern returns nothing rather than failing. Nushell reads neither `config.nu` nor `env.nu` when it runs a script, so commands defined only in your shell config aren't available to a step; plugins registered with `plugin add` are. As with Python packages, the version of nushell and its plugins isn't part of a step's checksum, so upgrading them doesn't rebuild anything.
 
-A `<path>.py` or `<path>.sql` script takes precedence over a `<path>.nu` beside it. Step folders need a `__main__.py` entrypoint, so a nushell step is always a single file: a module it loads with `use ./helpers.nu` isn't part of its checksum, and editing that module doesn't rebuild the step.
+A `<path>.py` or `<path>.sql` script takes precedence over a `<path>.nu` beside it. Step folders need a `__main__.py` entrypoint, so a nushell step is always a single file: a module it loads with `use ./helpers.nu` isn't part of its checksum, and editing that module doesn't rebuild the step unless you [declare it](#sharing-code-between-steps).
 
 ## Executing SQL step definitions
 

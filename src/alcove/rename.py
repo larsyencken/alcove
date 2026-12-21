@@ -39,6 +39,7 @@ from alcove.tables import (
     _dependency_path,
     _simplify_dependency_names,
 )
+from alcove.tracked import FILE_SCHEME, tracked_path
 from alcove.types import SCHEMES, Dag, StepURI
 from alcove.utils import add_pattern_to_data_gitignore, add_to_data_gitignore, print_op
 from alcove.wildcards import expand_wildcards
@@ -509,9 +510,20 @@ def _execute(alcove: Alcove, plan: RenamePlan) -> None:
         for step, deps in alcove.steps.items()
         if step not in alcove.discovered
     }
+    alcove.files = {
+        rename(step): [_renamed_file(plan, f) for f in files]
+        for step, files in alcove.files.items()
+    }
     alcove.discovered = set()
     alcove.save()
     alcove.refresh()
+
+
+def _renamed_file(plan: RenamePlan, uri: str) -> str:
+    "A `file://` dependency, following the file if the rename moved it."
+    path = tracked_path(uri)
+    moved = plan.moved(path)
+    return uri if moved == path else f"{FILE_SCHEME}{moved}"
 
 
 def _link_target(link: Path) -> Path | None:
