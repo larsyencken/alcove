@@ -1,5 +1,6 @@
 # table_metadata.py
 
+import difflib
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -7,6 +8,7 @@ from typing import Any, Dict, Iterator, List
 
 import jsonschema
 import polars as pl
+import yaml
 from rich.console import Console
 
 from alcove.exceptions import ValidationError
@@ -33,6 +35,68 @@ class ValidationResult:
         return self.passed
 
 
+def load_table_config(path: Path) -> dict:
+    "Load a table's metadata config, or say everything that is wrong with it."
+    try:
+        config = load_yaml(path)
+    except yaml.YAMLError as e:
+        raise ValidationError(f"{path} is not valid YAML: {e}") from e
+
+    validator = jsonschema.Draft7Validator(TABLE_CONFIG_SCHEMA)
+    problems = [
+        problem
+        for error in sorted(validator.iter_errors(config), key=lambda e: e.json_path)
+        for problem in _describe_config_error(error)
+    ]
+    if problems:
+        raise ValidationError(
+            f"Invalid table config {path}:\n" + "\n".join(f"  {p}" for p in problems)
+        )
+
+    return config
+
+
+def _describe_config_error(error: jsonschema.ValidationError) -> Iterator[str]:
+    where = ".".join(str(part) for part in error.absolute_path)
+    if error.validator != "additionalProperties":
+        yield f"{where}: {error.message}" if where else error.message
+        return
+
+    # a misspelt key would otherwise be ignored without a word
+    assert isinstance(error.schema, dict) and isinstance(error.instance, dict)
+    known = list(error.schema["properties"])
+    for key in error.instance:
+        if key in known:
+            continue
+        close = difflib.get_close_matches(str(key), known, n=1)
+        hint = (
+            f"did you mean '{close[0]}'?"
+            if close
+            else f"expected one of {', '.join(known)}"
+        )
+        yield f"unknown key '{where + '.' if where else ''}{key}'; {hint}"
+
+
+def table_config_problems() -> list[str]:
+    "What is wrong with each invalid table config of the alcove."
+    problems = []
+    for path in sorted(TABLE_SCRIPT_DIR.rglob("*.meta.yaml")):
+        # a step folder's config sits beside it; what's inside is the step's own
+        inside_step_folder = any(
+            (parent / "__main__.py").is_file()
+            for parent in path.parents
+            if parent.is_relative_to(TABLE_SCRIPT_DIR)
+        )
+        if inside_step_folder:
+            continue
+        try:
+            load_table_config(path)
+        except ValidationError as e:
+            problems.append(str(e))
+
+    return problems
+
+
 class TableMetadata:
     def __init__(self, uri: StepURI):
         self.uri = uri
@@ -46,13 +110,7 @@ class TableMetadata:
         if not config_path.exists():
             return {}
 
-        config = load_yaml(config_path)
-        try:
-            jsonschema.validate(config, TABLE_CONFIG_SCHEMA)
-        except jsonschema.ValidationError as e:
-            raise ValidationError(f"Invalid table configuration: {e}")
-
-        return config
+        return load_table_config(config_path)
 
     def _get_config_path(self) -> Path:
         """Get the path to the table's metadata configuration file."""

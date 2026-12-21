@@ -16,6 +16,7 @@ from alcove.partitions import PARTITION_GLOB, is_partition_version
 from alcove.paths import ARTIFACT_DIR, DATA_DIR, SNAPSHOT_DIR, TABLE_DIR
 from alcove.snapshots import Snapshot
 from alcove.table_metadata import (
+    TableMetadata,
     _get_executable,
     _metadata_path,
     process_table_metadata,
@@ -86,6 +87,9 @@ def _inputs_unchanged(
 def build_table(uri: StepURI, dependencies: list[StepURI]) -> None:
     """Build a table and handle its metadata."""
     assert uri.scheme == "table"
+
+    # an invalid config fails here, before the last build is deleted
+    TableMetadata(uri)
 
     dest_path = _prepare_output_path(uri)
     runtime_info = _execute_table_build(uri, dependencies, dest_path)

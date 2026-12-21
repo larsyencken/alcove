@@ -282,7 +282,7 @@ src/steps/artifacts/reports/health/latest/
 └── template.html    # read relative to __file__
 ```
 
-A single `<path>.py`, `<path>.sql` or `<path>.nu` file takes precedence over a folder at the same path, and the folder takes precedence over a version-shared `<parent>.py`, `<parent>.sql` or `<parent>.nu`. The optional metadata config for a folder step sits beside it as `<path>.meta.yaml`, exactly as for a single-file step.
+A single `<path>.py`, `<path>.sql` or `<path>.nu` file takes precedence over a folder at the same path, and the folder takes precedence over a version-shared `<parent>.py`, `<parent>.sql` or `<parent>.nu`. The optional metadata config for a folder step sits beside it as `<path>.meta.yaml`, exactly as for a single-file step. Alcove rejects a table config with a key it doesn't know, so a misspelling is never silently ignored; `alcove audit` checks them all.
 
 What counts as part of the folder: every regular file, following symlinked directories, so a template shared between steps through a symlink is still an input. Dangling symlinks are an error. Ignored: `__pycache__`, anything starting with a dot (editor swap files, `.ruff_cache`, `.DS_Store`), and editor backups ending in `~` or wrapped in `#`. Step scripts run with bytecode caching disabled and redirected, so a `__pycache__` left inside the folder by running the script by hand is neither read nor written.
 
@@ -325,7 +325,7 @@ Alcove provides the following commands:
 - `alcove capture <dataset> -- <command>` - Run a command and snapshot its output, recording how it was made
 - `alcove run` - Build all tables and fetch outdated data
 - `alcove list` - List all datasets, dependencies first, with consecutive days collapsed into one range (`--full` lists each one)
-- `alcove audit` - Validate the alcove metadata
+- `alcove audit` - Validate the alcove metadata, including table configs
 - `alcove new-table <path> [deps...] --lang <lang>` - Create a new derived table
 - `alcove new-artifact <path> [deps...]` - Create a derived output that is not a table
 - `alcove rename <old> <new>` - Rename a snapshot, table or artifact, and update what depends on it
@@ -382,6 +382,11 @@ Please report any issues at: <https://github.com/larsyencken/alcove/issues>
 
 ## Changelog
 
+- `dev`
+  - A table's `.meta.yaml` config is rejected if it has a key alcove doesn't know, such as `overrides:` for `override:`, with a suggestion of the key you meant; previously the key was silently ignored. A table with such a config fails the next time it's built
+  - `alcove audit` checks every table config, and exits with an error that lists what is wrong with each
+  - `alcove run` checks a table's config before building it; previously it found an invalid one only after running the step, and then deleted the table
+  - `alcove run` and `alcove export-duckdb` report a table that fails validation without a traceback
 - `0.6.2` (2026-12-21)
   - Snapshot data is checked against its checksum whenever it's fetched from S3, the local store or git. A damaged copy stops the run and is deleted, rather than being built from and, for S3, cached; a damaged file in `~/.cache/alcove` is downloaded again
   - `alcove run` rebuilds a table or artifact whose files no longer match the checksums recorded when it was built; previously it only checked that they existed. This means reading every built file on each run
