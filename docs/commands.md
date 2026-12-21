@@ -11,7 +11,7 @@ Alcove provides the following commands:
 | `alcove capture <dataset> -- <command>` | Run a command and snapshot its output, recording how it was made (see [Capturing a command's output](#capturing-a-commands-output)) |
 | `alcove run` | Build all tables and fetch outdated data |
 | `alcove list` | List all datasets, dependencies first, with consecutive days collapsed into one range (`--full` lists each one) |
-| `alcove audit` | Validate the alcove metadata |
+| `alcove audit` | Validate the alcove metadata, including table configs |
 | `alcove new-table <path> [deps...] --lang <lang>` | Create a new derived table |
 | `alcove new-artifact <path> [deps...]` | Create a derived output that is not a table |
 | `alcove rename <old> <new>` | Rename a snapshot, table or artifact, and update what depends on it |
@@ -95,7 +95,7 @@ src/steps/artifacts/reports/health/latest/
 └── template.html    # read relative to __file__
 ```
 
-A single `<path>.py`, `<path>.sql` or `<path>.nu` file takes precedence over a folder at the same path, and the folder takes precedence over a version-shared `<parent>.py`, `<parent>.sql` or `<parent>.nu`. The optional metadata config for a folder step sits beside it as `<path>.meta.yaml`, exactly as for a single-file step.
+A single `<path>.py`, `<path>.sql` or `<path>.nu` file takes precedence over a folder at the same path, and the folder takes precedence over a version-shared `<parent>.py`, `<parent>.sql` or `<parent>.nu`. The optional metadata config for a folder step sits beside it as `<path>.meta.yaml`, exactly as for a single-file step. Alcove rejects a table config with a key it doesn't know, so a misspelling is never silently ignored; `alcove audit` checks them all.
 
 What counts as part of the folder: every regular file, following symlinked directories, so a template shared between steps through a symlink is still an input. Dangling symlinks are an error. Ignored: `__pycache__`, anything starting with a dot (editor swap files, `.ruff_cache`, `.DS_Store`), and editor backups ending in `~` or wrapped in `#`. Step scripts run with bytecode caching disabled and redirected, so a `__pycache__` left inside the folder by running the script by hand is neither read nor written.
 

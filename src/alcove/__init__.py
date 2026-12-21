@@ -24,7 +24,7 @@ from alcove.db import (
     _table_aliases,
     _better_alias,
 )
-from alcove.exceptions import StepDefinitionError, StepScriptError
+from alcove.exceptions import StepDefinitionError, StepScriptError, ValidationError
 from alcove.paths import SNAPSHOT_DIR
 from alcove.provenance import (
     CommandNotFound,
@@ -51,6 +51,7 @@ from alcove.storage import (
     StorageConfig,
     StorageError,
 )
+from alcove.table_metadata import table_config_problems
 from alcove.templates import LANGUAGES, Language, check_no_script, write_template
 from alcove.types import StepURI
 from alcove.utils import DATA_IGNORES, checksum_manifest, console, print_op
@@ -372,18 +373,21 @@ def main():
             return plan_and_run(alcove, args.path, args.force, args.dry_run, args.jobs)
         except StepScriptError as e:
             _exit_for_failed_script(parser, e)
-        except (StepDefinitionError, StorageError) as e:
+        except (StepDefinitionError, StorageError, ValidationError) as e:
             parser.exit(1, f"alcove: error: {e}\n")
 
     elif args.command == "audit":
-        return audit_alcove(alcove, args.fix)
+        try:
+            return audit_alcove(alcove, args.fix)
+        except ValidationError as e:
+            parser.exit(1, f"alcove: error: {e}\n")
 
     elif args.command == "export-duckdb":
         try:
             return export_duckdb(alcove, args.db_file, args.short)
         except StepScriptError as e:
             _exit_for_failed_script(parser, e)
-        except (StepDefinitionError, StorageError) as e:
+        except (StepDefinitionError, StorageError, ValidationError) as e:
             parser.exit(1, f"alcove: error: {e}\n")
 
     elif args.command == "db":
@@ -805,6 +809,7 @@ def audit_alcove(alcove: Alcove, fix: bool = False) -> None:
 
     Checks for:
     - Manifest checksum correctness
+    - Table metadata configs that are invalid, e.g. with a misspelt key
     - .gitignore includes .data-files reference
     - Data files are properly tracked in .data-files instead of .gitignore
 
@@ -832,6 +837,10 @@ def audit_alcove(alcove: Alcove, fix: bool = False) -> None:
 
     # Check .gitignore and .data-files setup
     audit_gitignore_setup(fix)
+
+    # last, so that these don't hide any other problem
+    if problems := table_config_problems():
+        raise ValidationError("\n".join(problems))
 
 
 def check_data_gitignore_exists(fix: bool = False) -> None:

@@ -2,12 +2,14 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Table metadata configuration spec",
   "type": "object",
+  "additionalProperties": false,
   "properties": {
     "inherit": {
       "type": "object",
       "patternProperties": {
         "^(snapshot|table)://[a-z0-9-_/]+$": {
           "type": "object",
+          "additionalProperties": false,
           "properties": {
             "fields": {
               "type": "array",
@@ -32,6 +34,7 @@
     },
     "override": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "name": { "type": "string" },
         "description": { "type": "string" },
@@ -63,6 +66,7 @@
     },
     "validation": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "required_columns": {
           "type": "array",
