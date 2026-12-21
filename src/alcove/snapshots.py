@@ -26,6 +26,7 @@ from alcove.storage import (
     GitStore,
     LocalStore,
     StorageConfig,
+    check_blob,
     local_store_root,
 )
 from alcove.types import Checksum, DatasetName, Manifest, StepURI
@@ -461,13 +462,18 @@ def fetch_from_s3(
     cache_path = check_local_cache(checksum)
     if cache_path:
         shutil.copy(cache_path, dest_path)
-        return
+        if checksum_file(dest_path) == checksum:
+            return
+        # a damaged cache entry; the download below replaces it
+        print_op("CACHE DAMAGED", f"~/{cache_path.relative_to(Path.home())}")
 
     if session is None:
         session = FetchSession()
 
     s3_path = f"{checksum[:2]}/{checksum[2:4]}/{checksum}"
     download_file(s3_path, dest_path, session.client(), session.check_stopped)
+    # before it's cached, where it would be found again on every later run
+    check_blob(checksum, dest_path, "the S3 bucket")
 
     cache_path = (
         Path.home() / ".cache" / "alcove" / checksum[:2] / checksum[2:4] / checksum
@@ -475,8 +481,8 @@ def fetch_from_s3(
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     print_op("CACHE ADD", f"~/{cache_path.relative_to(Path.home())}")
 
-    # a cache hit is never checked against its checksum, so an interrupted
-    # copy must not leave a partial file under the final name
+    # copied under a temporary name, so that neither an interrupted copy nor
+    # another process sees a partial file under the final name
     partial_path = cache_path.with_name(
         f"{cache_path.name}.{os.getpid()}.{threading.get_ident()}.partial"
     )

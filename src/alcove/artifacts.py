@@ -33,6 +33,7 @@ from alcove.tables import (
 )
 from alcove.types import Manifest, StepURI
 from alcove.utils import (
+    checksum_file,
     checksum_folder,
     checksum_manifest,
     ensure_data_gitignore,
@@ -59,13 +60,16 @@ def is_completed(uri: StepURI, deps: list[StepURI]) -> bool:
 
     metadata = load_yaml(metadata_path)
 
-    # every file the artifact produced must still be there
-    for rel_path in metadata["manifest"]:
-        if not (dest_path / rel_path).exists():
-            return False
+    # every input it was built from must be unchanged
+    if not _inputs_unchanged(uri, metadata["input_manifest"], deps):
+        return False
 
-    # and every input it was built from must be unchanged
-    return _inputs_unchanged(uri, metadata["input_manifest"], deps)
+    # and every file it produced must still be there, as it was built
+    return all(
+        (dest_path / rel_path).is_file()
+        and checksum_file(dest_path / rel_path) == checksum
+        for rel_path, checksum in metadata["manifest"].items()
+    )
 
 
 def build_artifact(uri: StepURI, dependencies: list[StepURI]) -> None:

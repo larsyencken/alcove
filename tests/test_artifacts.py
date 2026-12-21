@@ -3,12 +3,13 @@ from pathlib import Path
 import jsonschema
 import polars as pl
 import pytest
-from alcove import plan_and_run, steps
+from alcove import init_alcove, plan_and_run, steps
 from alcove.artifacts import artifact_path, build_artifact, is_completed
 from alcove.core import Alcove
 from alcove.db import _get_tables
 from alcove.paths import ARTIFACT_DIR, ARTIFACT_SCRIPT_DIR, TABLE_DIR, TABLE_SCRIPT_DIR
 from alcove.schemas import ALCOVE_SCHEMA, ARTIFACT_SCHEMA, SNAPSHOT_SCHEMA, TABLE_SCHEMA
+from alcove.storage import StorageConfig
 from alcove.table_metadata import _metadata_path
 from alcove.types import StepURI
 from alcove.utils import load_yaml
@@ -267,3 +268,20 @@ def test_artifact_requires_python_script(setup_test_environment):
 
     with pytest.raises(FileNotFoundError):
         build_artifact(uri, [])
+
+
+def test_an_artifact_with_a_changed_file_is_rebuilt(offline):
+    report = StepURI.parse("artifact://report/latest")
+    init_alcove(StorageConfig("local"))
+    alcove = Alcove()
+    alcove.new_artifact(report.path, [])
+    write_script(ARTIFACT_SCRIPT_DIR, report, WRITE_INDEX)
+    plan_and_run(alcove)
+    assert steps.prune_completed(dict(alcove.steps)) == {}
+
+    index = artifact_path(report) / "index.html"
+    index.write_text("junk")
+    assert not is_completed(report, [])
+
+    plan_and_run(alcove)
+    assert index.read_text() == "<h1>hello</h1>"

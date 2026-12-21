@@ -5,6 +5,7 @@ import time
 
 import pytest
 from alcove import Alcove, plan_and_run, snapshot_to_alcove, snapshots
+from alcove.storage import StorageError
 from alcove.utils import checksum_file
 
 
@@ -195,3 +196,42 @@ def test_fetch_writes_through_a_link_to_another_file_of_the_snapshot(
 
     assert (data_dir / "a.txt").read_text() == "hello"
     assert (data_dir / "latest.txt").read_text() == "hello"
+
+
+def _upload(tmp_path, monkeypatch, content, stored_as):
+    "Put content in MinIO for real, under the checksum of `stored_as`."
+    monkeypatch.delenv("TEST_ENVIRONMENT")
+    good, upload = tmp_path / "good.txt", tmp_path / "upload.txt"
+    good.write_text(stored_as)
+    upload.write_text(content)
+    checksum = checksum_file(good)
+    snapshots.add_to_s3(upload, checksum)
+    return checksum
+
+
+def test_a_damaged_download_is_refused_and_not_cached(
+    setup_test_environment, empty_cache, tmp_path, monkeypatch
+):
+    checksum = _upload(tmp_path, monkeypatch, "bad", stored_as="damaged upload")
+    dest = setup_test_environment / "fetched.txt"
+
+    with pytest.raises(StorageError, match="is damaged"):
+        snapshots.fetch_from_s3(checksum, dest)
+
+    assert not dest.exists()
+    assert not empty_cache.exists()
+
+
+def test_a_damaged_cache_entry_is_downloaded_again(
+    setup_test_environment, empty_cache, tmp_path, monkeypatch
+):
+    checksum = _upload(tmp_path, monkeypatch, "good", stored_as="good")
+    cached = empty_cache / checksum[:2] / checksum[2:4] / checksum
+    cached.parent.mkdir(parents=True)
+    cached.write_text("bad")
+    dest = setup_test_environment / "fetched.txt"
+
+    snapshots.fetch_from_s3(checksum, dest)
+
+    assert dest.read_text() == "good"
+    assert cached.read_text() == "good"
