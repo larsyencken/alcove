@@ -10,13 +10,10 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 import duckdb
-import jsonschema
-import polars as pl
 
-from alcove.exceptions import StepScriptError, ValidationError
+from alcove.exceptions import StepDefinitionError, StepScriptError, ValidationError
 from alcove.partitions import PARTITION_GLOB, is_partition_version
 from alcove.paths import ARTIFACT_DIR, DATA_DIR, SNAPSHOT_DIR, TABLE_DIR
-from alcove.schemas import TABLE_SCHEMA
 from alcove.snapshots import Snapshot
 from alcove.table_metadata import (
     _get_executable,
@@ -25,7 +22,7 @@ from alcove.table_metadata import (
     script_manifest,
 )
 from alcove.types import Manifest, StepURI
-from alcove.utils import checksum_file, load_yaml, print_op, save_yaml
+from alcove.utils import checksum_file, load_yaml, print_op
 
 
 def is_completed(uri: StepURI, deps: list[StepURI]) -> bool:
@@ -50,7 +47,11 @@ def is_completed(uri: StepURI, deps: list[StepURI]) -> bool:
         if checksum_file(config_path) != input_manifest[str(config_path)]:
             return False
 
-    return _inputs_unchanged(uri, input_manifest, deps)
+    if not _inputs_unchanged(uri, input_manifest, deps):
+        return False
+
+    # last, since it reads the whole table: it's still the one that was built
+    return checksum_file(table_path) == metadata["checksum"]
 
 
 def _inputs_unchanged(
@@ -324,8 +325,7 @@ def _exec_sql_command(uri: StepURI, command: list[Path]) -> None:
 
     template_vars = _simplify_dependency_names(command[1:-1])
 
-    with open(sql_file, "r") as f:
-        sql = f.read().format(**template_vars)
+    sql = _fill_sql_template(sql_file, template_vars)
 
     con = duckdb.connect(database=":memory:")
     sql = f"CREATE TEMPORARY TABLE data AS ({sql})"
@@ -345,6 +345,20 @@ def _exec_sql_command(uri: StepURI, command: list[Path]) -> None:
         print_op("UPDATE", output_file)
     else:
         print_op("CREATE", output_file)
+
+
+def _fill_sql_template(sql_file: Path, template_vars: dict[str, Path]) -> str:
+    "The step's SQL, with each `{variable}` replaced by its dependency's path."
+    try:
+        return sql_file.read_text().format(**template_vars)
+    except (KeyError, IndexError, ValueError, AttributeError, TypeError) as e:
+        # most likely braces meant for DuckDB, as in a struct or a regex
+        names = ", ".join(f"{{{name}}}" for name in template_vars) or "none"
+        raise StepDefinitionError(
+            f"Cannot fill in the template variables of {sql_file} ({e!r}). "
+            f"Its variables are: {names}. Write any other braces twice, "
+            "e.g. {{'a': 1}} for a struct."
+        ) from e
 
 
 def _generate_candidate_names(dep: Path) -> Iterator[str]:
@@ -394,43 +408,6 @@ def _simplify_dependency_names(deps: list[Path]) -> dict[str, Path]:
     return mapping
 
 
-def _gen_metadata(uri: StepURI, dependencies: list[StepURI]) -> None:
-    dest_path = _metadata_path(uri)
-    metadata = {
-        "uri": str(uri),
-        "version": 1,
-        "checksum": checksum_file(TABLE_DIR / f"{uri.path}.parquet"),
-        "input_manifest": _generate_input_manifest(uri, dependencies),
-    }
-
-    if len(dependencies) == 1:
-        # inherit metadata from the dependency
-        dep_metadata_path = _metadata_path(dependencies[0])
-        dep_metadata = load_yaml(dep_metadata_path)
-        for field in [
-            "name",
-            "source_name",
-            "source_url",
-            "date_accessed",
-            "access_notes",
-        ]:
-            if field in dep_metadata:
-                metadata[field] = str(dep_metadata[field])
-
-    metadata["schema"] = _infer_schema(uri)
-
-    jsonschema.validate(metadata, TABLE_SCHEMA)
-
-    columns = list(metadata["schema"].keys())
-    if not any(col.startswith("dim_") for col in columns):
-        # we have not yet written this metadata, so the step is not yet complete
-        raise ValueError(
-            f"Table {uri} does not have any dimension columns prefixed with dim_, found: {columns}"
-        )
-
-    save_yaml(metadata, dest_path)
-
-
 def _generate_input_manifest(uri: StepURI, dependencies: list[StepURI]) -> Manifest:
     manifest = {}
 
@@ -444,9 +421,3 @@ def _generate_input_manifest(uri: StepURI, dependencies: list[StepURI]) -> Manif
         manifest[str(dep_metadata_file)] = checksum_file(dep_metadata_file)
 
     return manifest
-
-
-def _infer_schema(uri: StepURI) -> dict[str, str]:
-    data_path = TABLE_DIR / f"{uri.path}.parquet"
-    df = pl.read_parquet(data_path)
-    return {col: str(dtype) for col, dtype in df.schema.items()}

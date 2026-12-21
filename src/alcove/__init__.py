@@ -372,6 +372,8 @@ def main():
             return plan_and_run(alcove, args.path, args.force, args.dry_run, args.jobs)
         except StepScriptError as e:
             _exit_for_failed_script(parser, e)
+        except (StepDefinitionError, StorageError) as e:
+            parser.exit(1, f"alcove: error: {e}\n")
 
     elif args.command == "audit":
         return audit_alcove(alcove, args.fix)
@@ -381,6 +383,8 @@ def main():
             return export_duckdb(alcove, args.db_file, args.short)
         except StepScriptError as e:
             _exit_for_failed_script(parser, e)
+        except (StepDefinitionError, StorageError) as e:
+            parser.exit(1, f"alcove: error: {e}\n")
 
     elif args.command == "db":
         if args.query:

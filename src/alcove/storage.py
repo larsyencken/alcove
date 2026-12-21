@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Literal, Optional, Protocol, Union
 
 from alcove.types import Checksum
-from alcove.utils import load_yaml, print_op
+from alcove.utils import checksum_file, load_yaml, print_op
 
 type Backend = Literal["s3", "local", "git"]
 BACKENDS: tuple[Backend, ...] = ("s3", "local", "git")
@@ -41,6 +41,19 @@ class StorageError(Exception):
 def blob_path(checksum: Checksum) -> str:
     "Where a blob lives in any store, e.g. `ab/cd/abcd...`."
     return f"{checksum[:2]}/{checksum[2:4]}/{checksum}"
+
+
+def check_blob(checksum: Checksum, path: Path, source: str) -> None:
+    """Fail unless the file just fetched to `path` has the checksum asked for.
+
+    A bad copy is deleted, so nothing can be built from it.
+    """
+    actual = checksum_file(path)
+    if actual != checksum:
+        path.unlink()
+        raise StorageError(
+            f"the copy of {checksum} in {source} is damaged: its checksum is {actual}"
+        )
 
 
 @dataclass
@@ -103,8 +116,8 @@ class LocalStore:
                 continue
             print_op("STORE", file_path)
             dest.parent.mkdir(parents=True, exist_ok=True)
-            # a blob is never checked against its checksum when read, so an
-            # interrupted copy must not leave a partial file under its name
+            # an existing blob is never stored again, so an interrupted copy
+            # must not leave a partial file under its name
             partial = dest.with_name(
                 f"{dest.name}.{os.getpid()}.{threading.get_ident()}.partial"
             )
@@ -118,6 +131,7 @@ class LocalStore:
         dest_path.parent.mkdir(parents=True, exist_ok=True)
         print_op("COPY", dest_path)
         shutil.copy(source, dest_path)
+        check_blob(checksum, dest_path, f"the local store {self.root}")
 
 
 class GitStore:
@@ -244,6 +258,7 @@ class GitStore:
             subprocess.run(
                 ["git", "cat-file", "blob", spec], cwd=self.cwd, stdout=f, check=True
             )
+        check_blob(checksum, dest_path, GIT_REF)
 
 
 def _identity() -> dict[str, str]:

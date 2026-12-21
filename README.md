@@ -314,6 +314,8 @@ If a `.sql` step definition is detected, it will be executed using DuckDB with a
 
 - `{dependency}`: The path of each dependency, simplified to a semantic name.
 
+Write any other braces twice, such as those of a DuckDB struct: `{{'a': 1}}`.
+
 ### Command Reference
 
 Alcove provides the following commands:
@@ -380,6 +382,11 @@ Please report any issues at: <https://github.com/larsyencken/alcove/issues>
 
 ## Changelog
 
+- `dev`
+  - Snapshot data is checked against its checksum whenever it's fetched from S3, the local store or git. A damaged copy stops the run and is deleted, rather than being built from and, for S3, cached; a damaged file in `~/.cache/alcove` is downloaded again
+  - `alcove run` rebuilds a table or artifact whose files no longer match the checksums recorded when it was built; previously it only checked that they existed. This means reading every built file on each run
+  - Undoubled braces in a SQL step, such as `{'a': 1}`, give an error that names the step's template variables and says to double other braces, instead of a bare `KeyError`
+  - `alcove run` and `alcove export-duckdb` report storage errors without a traceback
 - `0.6.1` (2026-10-22)
   - `alcove db "<query>"` and `AlcoveDB.sql()` / `.query()` work with duckdb 2.0; previously they failed with `'DuckDBPyConnection' object has no attribute 'pl'` ([#80](https://github.com/larsyencken/alcove/issues/80))
   - `alcove db "<query>"` no longer needs pandas, which alcove never installed, so it failed with `No module named 'pandas'` unless pandas happened to be present. JSON output now writes dates and timestamps as strings (`"2024-01-02"`, `"2024-01-02 03:04:05"`) rather than epoch milliseconds; with `--csv`, booleans are `true`/`false`, timestamps are `2024-01-02T03:04:05.000000`, NaN is `NaN` rather than empty, and list and struct columns are written as JSON

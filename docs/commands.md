@@ -127,6 +127,8 @@ If a `.sql` step definition is detected, it will be executed using DuckDB with a
 
 - `{dependency}`: The path of each dependency, simplified to a semantic name.
 
+Write any other braces twice, such as those of a DuckDB struct: `{{'a': 1}}`.
+
 ## Building your alcove
 
 Run the `run` command to fetch any data that's out of date and build any derived tables:

@@ -400,3 +400,32 @@ def test_save_writes_a_changed_storage_setting(offline):
     alcove.storage = StorageConfig()
     alcove.save()
     assert config()["storage"] == "s3"
+
+
+def test_a_damaged_blob_in_the_local_store_is_refused(offline, tmp_path):
+    init_alcove(StorageConfig("local"))
+    single = tmp_path / "single.txt"
+    single.write_text("good")
+    snapshot_to_alcove(single, "example/single/2024-07-26")
+    (blob,) = [p for p in Path(".alcove").rglob("*") if p.is_file()]
+    blob.write_text("bad")
+    data_file = Path("data/snapshots/example/single/2024-07-26.txt")
+    data_file.unlink()
+
+    with pytest.raises(StorageError, match="is damaged"):
+        plan_and_run(Alcove())
+    assert not data_file.exists()
+
+
+def test_a_blob_under_the_wrong_checksum_in_git_is_refused(offline, tmp_path):
+    git("init", "-q")
+    wrong = tmp_path / "wrong.txt"
+    wrong.write_text("bad")
+    checksum = "0" * 64
+    store = GitStore()
+    store.put([(wrong, checksum)])
+
+    dest = Path("fetched.txt")
+    with pytest.raises(StorageError, match="is damaged"):
+        store.get(checksum, dest)
+    assert not dest.exists()

@@ -4,9 +4,11 @@ from typing import Any, Optional
 
 import polars as pl
 import pytest
-from alcove import main
+from alcove import init_alcove, main, plan_and_run
 from alcove.core import Alcove
+from alcove.exceptions import StepDefinitionError
 from alcove.paths import SNAPSHOT_DIR, TABLE_DIR, TABLE_SCRIPT_DIR
+from alcove.storage import StorageConfig
 from alcove.tables import _metadata_path, build_table
 from alcove.types import StepURI
 from alcove.utils import checksum_file, load_yaml, save_yaml
@@ -55,9 +57,9 @@ df.write_parquet(output_file)
 
 
 def test_generate_without_dimension_col(setup_test_environment):
-    # Create dummy script
+    "dim_ columns are optional; without any, there is no key to enforce."
     uri = StepURI.parse("table://dataset/latest")
-    script_path = TABLE_SCRIPT_DIR / "dataset/latest"
+    script_path = TABLE_SCRIPT_DIR / "dataset/latest.py"
     script_path.parent.mkdir(parents=True, exist_ok=True)
     script_path.write_text(
         """#!/usr/bin/env python3
@@ -79,8 +81,11 @@ df.write_parquet(output_file)
 
     uri = StepURI.parse("table://dataset/latest")
 
-    with pytest.raises(Exception):
-        build_table(uri, [])
+    build_table(uri, [])
+    assert pl.read_parquet(TABLE_DIR / "dataset/latest.parquet").columns == [
+        "col1",
+        "col2",
+    ]
 
 
 def test_generate_with_deps(setup_test_environment):
@@ -284,3 +289,50 @@ os.kill(os.getpid(), signal.SIGKILL)
     err = capfd.readouterr().err
     assert "killed by SIGKILL" in err
     assert "Traceback" not in err
+
+
+def _sql_table(sql: str) -> Alcove:
+    init_alcove(StorageConfig("local"))
+    alcove = Alcove()
+    alcove.steps[StepURI.parse("table://dataset/latest")] = []
+    alcove.save()
+    script = TABLE_SCRIPT_DIR / "dataset/latest.sql"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text(sql)
+    return Alcove()
+
+
+def test_a_damaged_table_is_rebuilt(offline, capsys):
+    alcove = _sql_table("SELECT 1 AS dim_id")
+    plan_and_run(alcove)
+    table = TABLE_DIR / "dataset/latest.parquet"
+    table.write_text("junk")
+
+    plan_and_run(alcove)
+    assert pl.read_parquet(table)["dim_id"].to_list() == [1]
+
+    capsys.readouterr()
+    plan_and_run(alcove)
+    assert "Already up to date" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("sql", ["{'a': 1}", "'{4}'", "'}'", "{}"])
+def test_undoubled_braces_in_sql_are_explained(offline, sql):
+    alcove = _sql_table(f"SELECT {sql} AS dim_id")
+    with pytest.raises(StepDefinitionError, match="Write any other braces twice"):
+        plan_and_run(alcove)
+
+
+def test_doubled_braces_in_sql_reach_duckdb(offline):
+    plan_and_run(_sql_table("SELECT 1 AS dim_id, {{'a': 2}} AS s"))
+    df = pl.read_parquet(TABLE_DIR / "dataset/latest.parquet")
+    assert df["s"].to_list() == [{"a": 2}]
+
+
+def test_the_cli_explains_a_bad_sql_template(offline, monkeypatch, capsys):
+    _sql_table("SELECT {'a': 1} AS dim_id")
+    monkeypatch.setattr(sys, "argv", ["alcove", "run"])
+    with pytest.raises(SystemExit) as e:
+        main()
+    assert e.value.code == 1
+    assert capsys.readouterr().err.startswith("alcove: error: Cannot fill in")
