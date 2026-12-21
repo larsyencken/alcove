@@ -342,6 +342,15 @@ alcove run
 
 It downloads the snapshot files it needs before building anything, eight at a time; `--jobs` (`-j`) sets how many.
 
+Give it a regex to run only part of your alcove:
+
+```bash
+alcove run gpu/usage           # steps matching gpu/usage, and those built from them
+alcove run --force gpu/usage   # the same, even if they're up to date
+```
+
+Any inputs those steps need are fetched or built too, but only if they're out of date.
+
 ## Development
 
 ### Testing with MinIO
@@ -383,6 +392,8 @@ Please report any issues at: <https://github.com/larsyencken/alcove/issues>
 ## Changelog
 
 - `dev`
+  - `alcove run <regex>` runs the matching steps, the steps built from them, and any of their inputs that are out of date; previously it also ran every other step connected to those, such as unrelated tables built from the same snapshot
+  - `alcove run --force <regex>` rebuilds only the matching steps and the steps built from them; previously it rebuilt all of their inputs too
   - A table's `.meta.yaml` config is rejected if it has a key alcove doesn't know, such as `overrides:` for `override:`, with a suggestion of the key you meant; previously the key was silently ignored. A table with such a config fails the next time it's built
   - `alcove audit` checks every table config, and exits with an error that lists what is wrong with each
   - `alcove run` checks a table's config before building it; previously it found an invalid one only after running the step, and then deleted the table
