@@ -391,7 +391,7 @@ Please report any issues at: <https://github.com/larsyencken/alcove/issues>
 
 ## Changelog
 
-- `dev`
+- `0.7.0` (2026-12-22)
   - A table or artifact can depend on files and folders of the project, declared as `file://<path>`. It rebuilds when they change, and is otherwise run as before: they aren't passed to its script. A folder means the files in it that git doesn't ignore (see [Sharing code between steps](docs/commands.md#sharing-code-between-steps))
   - `alcove run <regex>` runs the matching steps, the steps built from them, and any of their inputs that are out of date; previously it also ran every other step connected to those, such as unrelated tables built from the same snapshot
   - `alcove run --force <regex>` rebuilds only the matching steps and the steps built from them; previously it rebuilt all of their inputs too
