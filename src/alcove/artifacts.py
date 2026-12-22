@@ -25,9 +25,9 @@ from alcove.paths import ARTIFACT_DIR
 from alcove.schemas import ARTIFACT_SCHEMA
 from alcove.table_metadata import _metadata_path
 from alcove.tables import (
-    _generate_build_command,
     _generate_input_manifest,
     _inputs_unchanged,
+    build_command,
     run_script_step,
     timed_run,
 )
@@ -88,16 +88,15 @@ def build_artifact(
     dest_path = artifact_path(uri)
     build_path = dest_path.with_name(f"{dest_path.name}.building")
 
-    # resolve the script before touching anything on disk
-    command = _generate_build_command(uri, dependencies, build_path)
-
-    _reset_dir(build_path)
-    try:
-        runtime_info = _execute_artifact_build(command)
-        manifest = _checksum_output(uri, build_path)
-    except Exception:
-        shutil.rmtree(build_path, ignore_errors=True)
-        raise
+    # resolve the script before touching the last build
+    with build_command(uri, dependencies, build_path) as command:
+        _reset_dir(build_path)
+        try:
+            runtime_info = _execute_artifact_build(command)
+            manifest = _checksum_output(uri, build_path)
+        except Exception:
+            shutil.rmtree(build_path, ignore_errors=True)
+            raise
 
     if dest_path.exists():
         shutil.rmtree(dest_path)
