@@ -1,11 +1,12 @@
-.PHONY: help unittest format lint typecheck test ci build publish docs docs-build
+.PHONY: help hooks unittest format lint typecheck test ci build publish docs docs-build
 
 # Default target
 help:
 	@echo "Available targets:"
 	@echo "  make unittest       - Run unittests with pytest"
 	@echo "  make format         - Reformat using ruff"
-	@echo "  make lint           - Lint using ruff"
+	@echo "  make lint           - Lint and check formatting using ruff"
+	@echo "  make hooks          - Check formatting before each git commit"
 	@echo "  make typecheck      - Typecheck with pyright"
 	@echo "  make test           - Lint, typecheck and run unittests"
 	@echo "  make ci             - Run the CI workflow locally with act"
@@ -20,10 +21,17 @@ format:
 	@uv run ruff format
 	@uv run ruff check --fix
 
-# Lint using ruff
+# Lint and check formatting using ruff
 lint:
 	@echo "==> Linting all files"
 	@uv run ruff check
+	@echo "==> Checking formatting (fix with: make format)"
+	@uv run ruff format --check
+
+# Use the git hooks in .githooks, in this clone and its worktrees
+hooks:
+	@git config core.hooksPath .githooks
+	@echo "==> Git hooks enabled"
 
 # Typecheck with pyright
 typecheck:

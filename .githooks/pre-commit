@@ -1,0 +1,19 @@
+#!/bin/sh
+# Refuse to commit Python files that ruff would reformat. Checks what is staged,
+# which can differ from the file on disk. Enable with `make hooks`.
+
+git diff --cached --name-only --diff-filter=ACMR -- '*.py' | {
+    failed=0
+    while IFS= read -r file; do
+        if ! git show ":$file" |
+            uv run --quiet ruff format --check --quiet --stdin-filename "$file" -; then
+            echo "Needs formatting: $file" >&2
+            failed=1
+        fi
+    done
+
+    if [ "$failed" -ne 0 ]; then
+        echo "Run \`make format\`, stage the changes and commit again." >&2
+    fi
+    exit "$failed"
+}

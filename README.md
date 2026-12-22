@@ -304,7 +304,7 @@ def main [...args: path] {
 }
 ```
 
-Plain nushell can read CSV and JSON snapshots, but it can neither read nor write Parquet. So a step that depends on a table, and every table step's output, goes through the [polars plugin](https://www.nushell.sh/book/dataframes.html), as in the example, or the `duckdb` CLI. Several versions of one dependency, such as a wildcard's partitions, arrive as a single glob pattern like `data/tables/foo/*.parquet`. `polars open --eager` can't read a pattern. Open it lazily and collect it (`polars open $dep | polars collect`), or expand it with `glob $dep`. Plain `open` on a pattern returns nothing rather than failing. Nushell reads neither `config.nu` nor `env.nu` when it runs a script, so commands defined only in your shell config aren't available to a step; plugins registered with `plugin add` are. As with Python packages, the version of nushell and its plugins isn't part of a step's checksum, so upgrading them doesn't rebuild anything.
+Plain nushell can read CSV and JSON snapshots, but it can neither read nor write Parquet. So a step that depends on a table, and every table step's output, goes through the [polars plugin](https://www.nushell.sh/book/dataframes.html), as in the example, or the `duckdb` CLI. Several versions of one dependency, such as a wildcard's partitions, arrive as a single glob pattern like `data/tables/foo/*.parquet`. It matches only the versions the step depends on: if there are others on disk, it is a pattern over a temporary folder of links to the right ones. `polars open --eager` can't read a pattern. Open it lazily and collect it (`polars open $dep | polars collect`), or expand it with `glob $dep`. Plain `open` on a pattern returns nothing rather than failing. Nushell reads neither `config.nu` nor `env.nu` when it runs a script, so commands defined only in your shell config aren't available to a step; plugins registered with `plugin add` are. As with Python packages, the version of nushell and its plugins isn't part of a step's checksum, so upgrading them doesn't rebuild anything.
 
 A `<path>.py` or `<path>.sql` script takes precedence over a `<path>.nu` beside it. Step folders need a `__main__.py` entrypoint, so a nushell step is always a single file: a module it loads with `use ./helpers.nu` isn't part of its checksum, and editing that module doesn't rebuild the step unless you [declare it](docs/commands.md#sharing-code-between-steps).
 
@@ -353,6 +353,14 @@ Any inputs those steps need are fetched or built too, but only if they're out of
 
 ## Development
 
+### Formatting
+
+`make test` and CI fail if `ruff` would reformat any file. `make format` fixes them. To check the files you've staged before each commit, enable the git hook once per clone:
+
+```bash
+make hooks
+```
+
 ### Testing with MinIO
 
 For testing with S3-compatible storage, this project uses automatically managed containers:
@@ -391,6 +399,8 @@ Please report any issues at: <https://github.com/larsyencken/alcove/issues>
 
 ## Changelog
 
+- `dev`
+  - Fixed a table or artifact that lists several versions of a dataset, such as `snapshot://foo/2026-12-14` and `snapshot://foo/2026-12-17`, being given every version on disk; its script now gets a glob that matches only the versions listed. Steps already built with the extra data aren't detected as out of date: rebuild them with `alcove run --force <regex>`
 - `0.7.0` (2026-12-22)
   - A table or artifact can depend on files and folders of the project, declared as `file://<path>`. It rebuilds when they change, and is otherwise run as before: they aren't passed to its script. A folder means the files in it that git doesn't ignore (see [Sharing code between steps](docs/commands.md#sharing-code-between-steps))
   - `alcove run <regex>` runs the matching steps, the steps built from them, and any of their inputs that are out of date; previously it also ran every other step connected to those, such as unrelated tables built from the same snapshot

@@ -318,7 +318,10 @@ def test_snapshot_rejects_names_tables_cannot_depend_on(setup_test_environment):
 
     with pytest.raises(ValueError, match="snapshot://secrets/h100_prime_002/"):
         snapshot_to_alcove(csv, "secrets/h100-prime-002/2026-10-15-1900")
-    assert StepURI.parse("snapshot://secrets/h100-prime-002/2026-10-15-1900") not in Alcove().steps
+    assert (
+        StepURI.parse("snapshot://secrets/h100-prime-002/2026-10-15-1900")
+        not in Alcove().steps
+    )
 
 
 def test_datetime_version_snapshot_works_as_dependency(setup_test_environment):

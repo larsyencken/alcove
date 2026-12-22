@@ -1,5 +1,13 @@
 # Development
 
+## Formatting
+
+`make test` and CI fail if `ruff` would reformat any file. `make format` fixes them. To check the files you've staged before each commit, enable the git hook once per clone:
+
+```bash
+make hooks
+```
+
 ## Testing with MinIO
 
 For testing with S3-compatible storage, this project uses automatically managed containers:

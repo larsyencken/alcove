@@ -110,7 +110,8 @@ def _is_spread(uri: StepURI, group: list[StepURI]) -> bool:
 def _label(uri: StepURI, group: list[StepURI]) -> str:
     label = ", ".join(map(str, group))
     if _is_glob(uri, group):
-        label += " (a glob over every version on disk)"
+        which = "every version" if group[0].is_wildcard else "these versions"
+        label += f" (a glob over {which})"
     elif _is_spread(uri, group):
         label += " (one path per version, from here on)"
     return label

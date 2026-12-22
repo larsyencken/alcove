@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterator
@@ -24,6 +25,11 @@ from alcove.table_metadata import (
 )
 from alcove.types import Manifest, StepURI
 from alcove.utils import checksum_file, load_yaml, print_op
+
+
+# Links to the versions a step reads, while it is being built. It is among the
+# tables because data/.gitignore already covers them.
+LINKS_DIR = TABLE_DIR / ".inputs"
 
 
 def is_completed(
@@ -118,9 +124,8 @@ def _execute_table_build(
     dest_path: Path,
 ) -> dict[str, Any]:
     """Execute the table build and return runtime information."""
-    command = _generate_build_command(uri, dependencies)
 
-    def build() -> None:
+    def build(command: list[Path]) -> None:
         if command[0].suffix == ".sql":
             _exec_sql_command(uri, command)
         else:
@@ -131,7 +136,8 @@ def _execute_table_build(
                 f"Table step {uri} did not generate the expected {dest_path}"
             )
 
-    return timed_run(build)
+    with build_command(uri, dependencies) as command:
+        return timed_run(lambda: build(command))
 
 
 def timed_run(fn: Callable[[], object]) -> dict[str, Any]:
@@ -175,34 +181,41 @@ def _handle_metadata(
         raise
 
 
-def _generate_build_command(
+@contextmanager
+def build_command(
     uri: StepURI, dependencies: list[StepURI], dest_path: Path | None = None
-) -> list[Path]:
+) -> Iterator[list[Path]]:
     """The script to run, followed by each dependency's path, then the output path.
 
     Tables write to their Parquet file; other schemes pass their own dest_path.
+    The paths are only good inside the `with` block, since some may be in a
+    folder of links that is removed afterwards (see _exact_glob_path).
     """
-    executable = _get_executable(uri)
+    cmd = [_get_executable(uri)]
+    links_dir = LINKS_DIR / f"{uri.scheme}.{uri.path.replace('/', '.')}"
 
-    cmd = [executable]
-    for group in _argument_groups(dependencies):
-        if len(group) > 1:
-            cmd.append(_dependency_glob_path(group))
-        else:
-            cmd.append(_dependency_path(group[0]))
+    # left behind if an earlier build was killed
+    shutil.rmtree(links_dir, ignore_errors=True)
+    try:
+        for group in _argument_groups(dependencies):
+            if len(group) > 1:
+                cmd.append(_exact_glob_path(group, links_dir))
+            else:
+                cmd.append(_dependency_path(group[0]))
 
-    if dest_path is None:
-        dest_path = TABLE_DIR / f"{uri.path}.parquet"
-    cmd.append(dest_path)
+        cmd.append(dest_path or TABLE_DIR / f"{uri.path}.parquet")
+        yield cmd
 
-    return cmd
+    finally:
+        shutil.rmtree(links_dir, ignore_errors=True)
 
 
 def _argument_groups(dependencies: list[StepURI]) -> list[list[StepURI]]:
     """The dependencies behind each argument a step's script is given, in order.
 
     When multiple deps share the same scheme + base_path (1:n wildcard
-    expansion), they collapse into a single glob path instead of passing
+    expansion, or several versions listed by name), they collapse into a
+    single glob path that matches only those versions, instead of passing
     each version individually. Artifacts are passed one directory at a
     time: a glob over their parent would also match the .meta.yaml
     sidecars that sit beside each version's directory.
@@ -231,13 +244,45 @@ def _dependency_path(uri: StepURI) -> Path:
         raise ValueError(f"Unknown scheme {uri.scheme}")
 
 
+def _exact_glob_path(versions: list[StepURI], links_dir: Path) -> Path:
+    """A glob that matches the data of exactly these versions of a dataset.
+
+    The dataset's own glob will do if it matches nothing else, as when a step
+    reads every partition. Otherwise, as when a step lists some of the versions
+    on disk, it is the same glob over links to just those versions. The links
+    are in links_dir under the same path as the data, so that the glob gives a
+    SQL step the same template variable.
+    """
+    glob_path = _dependency_glob_path(versions)
+    data_paths = {_dependency_path(v) for v in versions}
+    if set(glob_path.parent.glob(glob_path.name)) == data_paths:
+        return glob_path
+
+    for path in data_paths:
+        _link_data(path, links_dir / path)
+
+    return links_dir / glob_path
+
+
+def _link_data(src: Path, dest: Path) -> None:
+    """Link to a file, or recreate a folder with links to its files. The folders
+    are real because DuckDB's `**` doesn't look inside linked ones."""
+    if src.is_dir():
+        dest.mkdir(parents=True, exist_ok=True)
+        for child in src.iterdir():
+            _link_data(child, dest / child.name)
+    else:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.symlink_to(src.resolve())
+
+
 def _dependency_glob_path(versions: list[StepURI]) -> Path:
     """A glob over several versions of one dataset, e.g. data/tables/foo/*.parquet,
     data/snapshots/foo/????-??-?? or data/snapshots/foo/????-??-??.csv.
 
-    For date-named snapshot versions it matches their data and never their
-    .meta.yaml sidecars. Other version names fall back to `*`, which for
-    directory snapshots also matches the sidecars, as it always has."""
+    It can match more than the versions given: any other version on disk and,
+    for directory snapshots not named by a date, the .meta.yaml sidecars. Steps
+    are given _exact_glob_path instead."""
     uri = versions[0]
     if uri.scheme == "snapshot":
         # date-named partitions can be matched exactly; other names can't
@@ -269,7 +314,7 @@ def _dependency_glob_path(versions: list[StepURI]) -> Path:
         return TABLE_DIR / uri.base_path / "*.parquet"
 
     else:
-        # artifacts are never collapsed into a glob, see _generate_build_command
+        # artifacts are never collapsed into a glob, see _argument_groups
         raise ValueError(f"No glob path for scheme {uri.scheme}")
 
 
